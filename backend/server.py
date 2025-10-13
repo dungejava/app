@@ -413,8 +413,9 @@ async def get_task(request: Request, task_id: str, session_token: Optional[str] 
 # =======================
 
 @api_router.get("/users/ranking")
-async def get_users_ranking(session_token: Optional[str] = Cookie(None)):
+async def get_users_ranking(request: Request, session_token: Optional[str] = Cookie(None)):
     """Get ranking of users by tasks sent"""
+    session_token = await get_session_token(request, session_token)
     user = await get_user_from_token(session_token)
     
     users = await db.users.find().sort("sent_tasks_count", -1).limit(50).to_list(50)
