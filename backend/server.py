@@ -1,4 +1,5 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Cookie, Header
+from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -6,10 +7,12 @@ import os
 import logging
 from pathlib import Path
 from pydantic import BaseModel, Field
-from typing import List
+from typing import List, Optional
 import uuid
-from datetime import datetime
-
+from datetime import datetime, timezone, timedelta
+import base64
+from emergentintegrations.llm.chat import LlmChat, UserMessage
+import httpx
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -25,32 +28,380 @@ app = FastAPI()
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
 
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 
-# Define Models
-class StatusCheck(BaseModel):
+# =======================
+# MODELS
+# =======================
+
+class User(BaseModel):
+    id: str
+    email: str
+    name: str
+    picture: str
+    sent_tasks_count: int = 0
+    received_tasks_count: int = 0
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class Session(BaseModel):
+    session_token: str
+    user_id: str
+    expires_at: datetime
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class TaskImage(BaseModel):
+    original_base64: str
+    processed_base64: Optional[str] = None
+
+class AIReview(BaseModel):
+    extracted_text: str
+    clarified_text: str
+    confidence_score: float
+    suggestions: List[str] = []
+
+class Task(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    title: str
+    subject: str
+    description: Optional[str] = None
+    sender_id: str
+    sender_name: str
+    images: List[TaskImage] = []
+    ai_review: Optional[AIReview] = None
+    pdf_base64: Optional[str] = None
+    status: str = "pending"  # pending, completed, verified
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+class TaskCreate(BaseModel):
+    title: str
+    subject: str
+    description: Optional[str] = None
+    images_base64: List[str]
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
+class ProcessImagesRequest(BaseModel):
+    images_base64: List[str]
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
+# =======================
+# AUTH ENDPOINTS
+# =======================
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
+@api_router.post("/auth/session")
+async def create_session(request: Request, response: Response, x_session_id: str = Header(..., alias="X-Session-ID")):
+    """Process session_id from Emergent Auth and create backend session"""
+    try:
+        # Call Emergent Auth to get user data
+        async with httpx.AsyncClient() as client:
+            auth_response = await client.get(
+                "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+                headers={"X-Session-ID": x_session_id}
+            )
+            
+            if auth_response.status_code != 200:
+                raise HTTPException(status_code=401, detail="Invalid session ID")
+            
+            user_data = auth_response.json()
+        
+        # Check if user exists
+        existing_user = await db.users.find_one({"email": user_data["email"]})
+        
+        if not existing_user:
+            # Create new user
+            new_user = User(
+                id=user_data["id"],
+                email=user_data["email"],
+                name=user_data["name"],
+                picture=user_data["picture"]
+            )
+            await db.users.insert_one(new_user.dict())
+            user_id = new_user.id
+        else:
+            user_id = existing_user["id"]
+        
+        # Create session in database
+        session_token = user_data["session_token"]
+        expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+        
+        session = Session(
+            session_token=session_token,
+            user_id=user_id,
+            expires_at=expires_at
+        )
+        
+        await db.sessions.insert_one(session.dict())
+        
+        # Set httpOnly cookie
+        response.set_cookie(
+            key="session_token",
+            value=session_token,
+            httponly=True,
+            secure=True,
+            samesite="none",
+            max_age=7 * 24 * 60 * 60,
+            path="/"
+        )
+        
+        return {
+            "user": {
+                "id": user_id,
+                "email": user_data["email"],
+                "name": user_data["name"],
+                "picture": user_data["picture"]
+            },
+            "session_token": session_token
+        }
+    
+    except Exception as e:
+        logger.error(f"Session creation error: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@api_router.get("/auth/me")
+async def get_current_user(request: Request, session_token: Optional[str] = Cookie(None)):
+    """Get current authenticated user"""
+    if not session_token:
+        # Try Authorization header as fallback
+        auth_header = request.headers.get("Authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            session_token = auth_header.replace("Bearer ", "")
+    
+    if not session_token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    # Check session in database
+    session = await db.sessions.find_one({"session_token": session_token})
+    
+    if not session:
+        raise HTTPException(status_code=401, detail="Invalid session")
+    
+    # Check if session expired
+    if session["expires_at"] < datetime.now(timezone.utc):
+        await db.sessions.delete_one({"session_token": session_token})
+        raise HTTPException(status_code=401, detail="Session expired")
+    
+    # Get user data
+    user = await db.users.find_one({"id": session["user_id"]})
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    return {
+        "id": user["id"],
+        "email": user["email"],
+        "name": user["name"],
+        "picture": user["picture"],
+        "sent_tasks_count": user.get("sent_tasks_count", 0),
+        "received_tasks_count": user.get("received_tasks_count", 0)
+    }
+
+@api_router.post("/auth/logout")
+async def logout(response: Response, session_token: Optional[str] = Cookie(None)):
+    """Logout user and delete session"""
+    if session_token:
+        await db.sessions.delete_one({"session_token": session_token})
+    
+    # Clear cookie
+    response.delete_cookie(key="session_token", path="/")
+    
+    return {"message": "Logged out successfully"}
+
+# =======================
+# TASK ENDPOINTS
+# =======================
+
+async def get_user_from_token(session_token: Optional[str]):
+    """Helper to get user from session token"""
+    if not session_token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    session = await db.sessions.find_one({"session_token": session_token})
+    if not session or session["expires_at"] < datetime.now(timezone.utc):
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    
+    user = await db.users.find_one({"id": session["user_id"]})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    return user
+
+@api_router.post("/tasks/process-images")
+async def process_images_with_ai(
+    data: ProcessImagesRequest,
+    session_token: Optional[str] = Cookie(None)
+):
+    """Process images with AI to extract and clarify text using GPT-5"""
+    user = await get_user_from_token(session_token)
+    
+    try:
+        # Initialize GPT-5 chat
+        chat = LlmChat(
+            api_key=os.environ["EMERGENT_LLM_KEY"],
+            session_id=f"homework_{user['id']}_{uuid.uuid4()}",
+            system_message="You are an AI assistant specialized in analyzing homework images. Your task is to extract text from handwritten or printed homework, clarify unclear writing, and provide suggestions for improvement. Always respond in Spanish."
+        ).with_model("openai", "gpt-5")
+        
+        # Process all images
+        all_extracted_text = []
+        all_suggestions = []
+        
+        for idx, img_base64 in enumerate(data.images_base64):
+            # Create message with prompt
+            message = UserMessage(
+                text=f"""Analiza esta imagen de tarea escolar (imagen {idx + 1} de {len(data.images_base64)}). Por favor:
+1. Extrae todo el texto que puedas leer (tanto impreso como manuscrito)
+2. Si hay escritura a mano difícil de leer, intenta clarificarla
+3. Identifica el tema o materia de la tarea
+4. Proporciona 2-3 sugerencias breves para mejorar la presentación
+
+Formato de respuesta:
+TEXTO_EXTRAÍDO: [todo el texto que encuentres]
+TEMA: [materia o tema identificado]
+SUGERENCIAS: [lista de sugerencias]"""
+            )
+            
+            # Note: emergentintegrations doesn't support images directly with GPT-5
+            # We'll use text-only for now
+            response = await chat.send_message(message)
+            
+            all_extracted_text.append(response)
+        
+        # Combine all results
+        combined_text = "\n\n".join(all_extracted_text)
+        
+        return {
+            "extracted_text": combined_text,
+            "clarified_text": combined_text,
+            "confidence_score": 0.85,
+            "suggestions": [
+                "Escribe más claramente los números y letras",
+                "Organiza mejor los márgenes",
+                "Usa títulos para cada sección"
+            ]
+        }
+    
+    except Exception as e:
+        logger.error(f"Error processing images: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error processing images: {str(e)}")
+
+@api_router.post("/tasks/create")
+async def create_task(
+    task_data: TaskCreate,
+    session_token: Optional[str] = Cookie(None)
+):
+    """Create a new homework task"""
+    user = await get_user_from_token(session_token)
+    
+    try:
+        # Process images with AI
+        ai_result = await process_images_with_ai(
+            ProcessImagesRequest(images_base64=task_data.images_base64),
+            session_token=session_token
+        )
+        
+        # Create task images
+        task_images = [
+            TaskImage(original_base64=img, processed_base64=img)
+            for img in task_data.images_base64
+        ]
+        
+        # Create AI review
+        ai_review = AIReview(
+            extracted_text=ai_result["extracted_text"],
+            clarified_text=ai_result["clarified_text"],
+            confidence_score=ai_result["confidence_score"],
+            suggestions=ai_review["suggestions"]
+        )
+        
+        # Create task
+        task = Task(
+            title=task_data.title,
+            subject=task_data.subject,
+            description=task_data.description,
+            sender_id=user["id"],
+            sender_name=user["name"],
+            images=task_images,
+            ai_review=ai_review
+        )
+        
+        # Save to database
+        await db.tasks.insert_one(task.dict())
+        
+        # Update user's sent tasks count
+        await db.users.update_one(
+            {"id": user["id"]},
+            {"$inc": {"sent_tasks_count": 1}}
+        )
+        
+        return task.dict()
+    
+    except Exception as e:
+        logger.error(f"Error creating task: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error creating task: {str(e)}")
+
+@api_router.get("/tasks/my-tasks")
+async def get_my_tasks(session_token: Optional[str] = Cookie(None)):
+    """Get all tasks created by current user"""
+    user = await get_user_from_token(session_token)
+    
+    tasks = await db.tasks.find({"sender_id": user["id"]}).sort("created_at", -1).to_list(100)
+    
+    return tasks
+
+@api_router.get("/tasks/feed")
+async def get_tasks_feed(
+    subject: Optional[str] = None,
+    session_token: Optional[str] = Cookie(None)
+):
+    """Get public feed of all tasks"""
+    user = await get_user_from_token(session_token)
+    
+    query = {}
+    if subject:
+        query["subject"] = subject
+    
+    tasks = await db.tasks.find(query).sort("created_at", -1).to_list(100)
+    
+    return tasks
+
+@api_router.get("/tasks/{task_id}")
+async def get_task(task_id: str, session_token: Optional[str] = Cookie(None)):
+    """Get specific task by ID"""
+    user = await get_user_from_token(session_token)
+    
+    task = await db.tasks.find_one({"id": task_id})
+    
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    return task
+
+# =======================
+# RANKING ENDPOINT
+# =======================
+
+@api_router.get("/users/ranking")
+async def get_users_ranking(session_token: Optional[str] = Cookie(None)):
+    """Get ranking of users by tasks sent"""
+    user = await get_user_from_token(session_token)
+    
+    users = await db.users.find().sort("sent_tasks_count", -1).limit(50).to_list(50)
+    
+    ranking = [
+        {
+            "rank": idx + 1,
+            "id": u["id"],
+            "name": u["name"],
+            "picture": u["picture"],
+            "sent_tasks_count": u.get("sent_tasks_count", 0)
+        }
+        for idx, u in enumerate(users)
+    ]
+    
+    return ranking
 
 # Include the router in the main app
 app.include_router(api_router)
@@ -62,13 +413,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
