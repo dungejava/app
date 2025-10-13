@@ -396,8 +396,9 @@ async def get_tasks_feed(
     return tasks
 
 @api_router.get("/tasks/{task_id}")
-async def get_task(task_id: str, session_token: Optional[str] = Cookie(None)):
+async def get_task(request: Request, task_id: str, session_token: Optional[str] = Cookie(None)):
     """Get specific task by ID"""
+    session_token = await get_session_token(request, session_token)
     user = await get_user_from_token(session_token)
     
     task = await db.tasks.find_one({"id": task_id})
