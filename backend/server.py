@@ -323,6 +323,7 @@ async def create_task(
     try:
         # Process images with AI
         ai_result = await process_images_with_ai(
+            request,
             ProcessImagesRequest(images_base64=task_data.images_base64),
             session_token=session_token
         )
