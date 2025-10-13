@@ -251,10 +251,12 @@ async def get_user_from_token(session_token: Optional[str]):
 
 @api_router.post("/tasks/process-images")
 async def process_images_with_ai(
+    request: Request,
     data: ProcessImagesRequest,
     session_token: Optional[str] = Cookie(None)
 ):
     """Process images with AI to extract and clarify text using GPT-5"""
+    session_token = await get_session_token(request, session_token)
     user = await get_user_from_token(session_token)
     
     try:
