@@ -379,10 +379,12 @@ async def get_my_tasks(request: Request, session_token: Optional[str] = Cookie(N
 
 @api_router.get("/tasks/feed")
 async def get_tasks_feed(
+    request: Request,
     subject: Optional[str] = None,
     session_token: Optional[str] = Cookie(None)
 ):
     """Get public feed of all tasks"""
+    session_token = await get_session_token(request, session_token)
     user = await get_user_from_token(session_token)
     
     query = {}
