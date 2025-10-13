@@ -313,7 +313,7 @@ async def create_task(
             extracted_text=ai_result["extracted_text"],
             clarified_text=ai_result["clarified_text"],
             confidence_score=ai_result["confidence_score"],
-            suggestions=ai_review["suggestions"]
+            suggestions=ai_result["suggestions"]
         )
         
         # Create task
