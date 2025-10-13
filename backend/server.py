@@ -217,6 +217,15 @@ async def logout(response: Response, session_token: Optional[str] = Cookie(None)
 # TASK ENDPOINTS
 # =======================
 
+async def get_session_token(request: Request, session_token: Optional[str] = Cookie(None)) -> Optional[str]:
+    """Helper to get session token from cookie or Authorization header"""
+    if not session_token:
+        # Try Authorization header as fallback
+        auth_header = request.headers.get("Authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            session_token = auth_header.replace("Bearer ", "")
+    return session_token
+
 async def get_user_from_token(session_token: Optional[str]):
     """Helper to get user from session token"""
     if not session_token:
