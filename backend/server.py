@@ -223,7 +223,15 @@ async def get_user_from_token(session_token: Optional[str]):
         raise HTTPException(status_code=401, detail="Not authenticated")
     
     session = await db.sessions.find_one({"session_token": session_token})
-    if not session or session["expires_at"] < datetime.now(timezone.utc):
+    if not session:
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    
+    # Handle timezone-naive datetime from MongoDB
+    expires_at = session["expires_at"]
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    
+    if expires_at < datetime.now(timezone.utc):
         raise HTTPException(status_code=401, detail="Invalid or expired session")
     
     user = await db.users.find_one({"id": session["user_id"]})
