@@ -368,8 +368,9 @@ async def create_task(
         raise HTTPException(status_code=500, detail=f"Error creating task: {str(e)}")
 
 @api_router.get("/tasks/my-tasks")
-async def get_my_tasks(session_token: Optional[str] = Cookie(None)):
+async def get_my_tasks(request: Request, session_token: Optional[str] = Cookie(None)):
     """Get all tasks created by current user"""
+    session_token = await get_session_token(request, session_token)
     user = await get_user_from_token(session_token)
     
     tasks = await db.tasks.find({"sender_id": user["id"]}).sort("created_at", -1).to_list(100)
