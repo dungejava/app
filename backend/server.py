@@ -312,10 +312,12 @@ SUGERENCIAS: [lista de sugerencias]"""
 
 @api_router.post("/tasks/create")
 async def create_task(
+    request: Request,
     task_data: TaskCreate,
     session_token: Optional[str] = Cookie(None)
 ):
     """Create a new homework task"""
+    session_token = await get_session_token(request, session_token)
     user = await get_user_from_token(session_token)
     
     try:
