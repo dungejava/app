@@ -80,7 +80,7 @@ class AdvancedHomeworkAppTester:
     
     def cleanup_database(self):
         """Clean up test data"""
-        if self.db:
+        if self.db is not None:
             try:
                 self.db.users.delete_one({"id": self.test_user_id})
                 self.db.sessions.delete_one({"user_id": self.test_user_id})
