@@ -120,7 +120,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const redirectUrl = Linking.createURL('/');
       const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
       
-      await WebBrowser.openBrowserAsync(authUrl);
+      // For web, just redirect directly
+      if (typeof window !== 'undefined') {
+        window.location.href = authUrl;
+      } else {
+        // For mobile, use WebBrowser
+        await WebBrowser.openBrowserAsync(authUrl);
+      }
     } catch (error) {
       console.error('Login error:', error);
     }
