@@ -399,6 +399,11 @@ async def get_tasks_feed(
     
     tasks = await db.tasks.find(query).sort("created_at", -1).to_list(100)
     
+    # Remove MongoDB _id field
+    for task in tasks:
+        if "_id" in task:
+            del task["_id"]
+    
     return tasks
 
 @api_router.get("/tasks/{task_id}")
