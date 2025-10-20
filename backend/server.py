@@ -417,6 +417,10 @@ async def get_task(request: Request, task_id: str, session_token: Optional[str] 
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     
+    # Remove MongoDB _id field
+    if "_id" in task:
+        del task["_id"]
+    
     return task
 
 # =======================
