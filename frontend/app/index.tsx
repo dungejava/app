@@ -95,6 +95,13 @@ const styles = StyleSheet.create({
   features: {
     marginVertical: 32,
   },
+  featuresTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#1f2937',
+    marginBottom: 16,
+    textAlign: 'center',
+  },
   featureItem: {
     flexDirection: 'row',
     alignItems: 'center',
