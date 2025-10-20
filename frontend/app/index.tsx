@@ -33,6 +33,7 @@ export default function Index() {
         </View>
 
         <View style={styles.features}>
+          <Text style={styles.featuresTitle}>✨ Funcionalidades:</Text>
           <FeatureItem icon="scan" text="Escanea tareas con IA" />
           <FeatureItem icon="people" text="Comparte con compañeros" />
           <FeatureItem icon="trophy" text="Ranking de colaboradores" />
