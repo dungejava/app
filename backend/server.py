@@ -376,6 +376,11 @@ async def get_my_tasks(request: Request, session_token: Optional[str] = Cookie(N
     
     tasks = await db.tasks.find({"sender_id": user["id"]}).sort("created_at", -1).to_list(100)
     
+    # Remove MongoDB _id field
+    for task in tasks:
+        if "_id" in task:
+            del task["_id"]
+    
     return tasks
 
 @api_router.get("/tasks/feed")
