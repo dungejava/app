@@ -52,6 +52,12 @@ class LoginRequest(BaseModel):
     username: str
     password: str
 
+class RegisterRequest(BaseModel):
+    username: str
+    password: str
+    name: str
+    email: str
+
 class Session(BaseModel):
     session_token: str
     user_id: str
