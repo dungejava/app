@@ -91,6 +91,13 @@ export default function Index() {
                 </>
               )}
             </TouchableOpacity>
+
+            <TouchableOpacity 
+              style={styles.registerButton} 
+              onPress={() => router.push('/register')}
+            >
+              <Text style={styles.registerButtonText}>¿No tienes cuenta? Regístrate</Text>
+            </TouchableOpacity>
           </View>
 
           <View style={styles.features}>
