@@ -48,6 +48,10 @@ class User(BaseModel):
     received_tasks_count: int = 0
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
 class Session(BaseModel):
     session_token: str
     user_id: str
