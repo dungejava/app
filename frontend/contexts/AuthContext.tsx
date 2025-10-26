@@ -1,7 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as WebBrowser from 'expo-web-browser';
-import * as Linking from 'expo-linking';
 import Constants from 'expo-constants';
 
 const BACKEND_URL = Constants.expoConfig?.extra?.backendUrl || process.env.EXPO_PUBLIC_BACKEND_URL || '';
@@ -18,7 +16,7 @@ interface User {
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  login: () => Promise<void>;
+  login: (username: string, password: string) => Promise<{ success: boolean; message?: string }>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   sessionToken: string | null;
@@ -33,28 +31,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     checkExistingSession();
-    
-    // Handle deep link for auth redirect
-    const subscription = Linking.addEventListener('url', handleDeepLink);
-    
-    return () => {
-      subscription.remove();
-    };
   }, []);
-
-  const handleDeepLink = async (event: { url: string }) => {
-    const url = event.url;
-    const sessionId = extractSessionId(url);
-    
-    if (sessionId) {
-      await processSessionId(sessionId);
-    }
-  };
-
-  const extractSessionId = (url: string): string | null => {
-    const match = url.match(/#session_id=([^&]+)/);
-    return match ? match[1] : null;
-  };
 
   const checkExistingSession = async () => {
     try {
@@ -68,29 +45,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       console.error('Error checking session:', error);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const processSessionId = async (sessionId: string) => {
-    try {
-      const response = await fetch(`${BACKEND_URL}/api/auth/session`, {
-        method: 'POST',
-        headers: {
-          'X-Session-ID': sessionId,
-          'Content-Type': 'application/json'
-        }
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        const token = data.session_token;
-        
-        await AsyncStorage.setItem('session_token', token);
-        setSessionToken(token);
-        setUser(data.user);
-      }
-    } catch (error) {
-      console.error('Error processing session:', error);
     }
   };
 
@@ -115,20 +69,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const login = async () => {
+  const login = async (username: string, password: string) => {
     try {
-      const redirectUrl = Linking.createURL('/');
-      const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
-      
-      // For web, just redirect directly
-      if (typeof window !== 'undefined') {
-        window.location.href = authUrl;
+      const response = await fetch(`${BACKEND_URL}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ username, password })
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        const token = data.session_token;
+        
+        await AsyncStorage.setItem('session_token', token);
+        setSessionToken(token);
+        setUser(data.user);
+        
+        return { success: true };
       } else {
-        // For mobile, use WebBrowser
-        await WebBrowser.openBrowserAsync(authUrl);
+        const error = await response.json();
+        return { success: false, message: error.detail || 'Error al iniciar sesión' };
       }
     } catch (error) {
       console.error('Login error:', error);
+      return { success: false, message: 'Error de conexión' };
     }
   };
 
