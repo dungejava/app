@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image, ActivityIndicator } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { useAuth } from '../contexts/AuthContext';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,12 +8,30 @@ import { Ionicons } from '@expo/vector-icons';
 export default function Index() {
   const { user, loading, login } = useAuth();
   const router = useRouter();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [loggingIn, setLoggingIn] = useState(false);
 
   useEffect(() => {
     if (!loading && user) {
       router.replace('/(tabs)/home');
     }
   }, [user, loading]);
+
+  const handleLogin = async () => {
+    if (!username || !password) {
+      Alert.alert('Error', 'Por favor ingresa usuario y contraseña');
+      return;
+    }
+
+    setLoggingIn(true);
+    const result = await login(username, password);
+    setLoggingIn(false);
+
+    if (!result.success) {
+      Alert.alert('Error', result.message || 'Error al iniciar sesión');
+    }
+  };
 
   if (loading) {
     return (
@@ -25,36 +43,92 @@ export default function Index() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <View style={styles.content}>
-        <View style={styles.header}>
-          <Ionicons name="book" size={80} color="#6366f1" />
-          <Text style={styles.title}>Deberes Compartidos</Text>
-          <Text style={styles.subtitle}>Comparte y gestiona tareas escolares con tus compañeros</Text>
-        </View>
+      <KeyboardAvoidingView 
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={{ flex: 1 }}
+      >
+        <View style={styles.content}>
+          <View style={styles.header}>
+            <Ionicons name="book" size={80} color="#6366f1" />
+            <Text style={styles.title}>Deberes Compartidos</Text>
+            <Text style={styles.subtitle}>Comparte y gestiona tareas escolares</Text>
+          </View>
 
-        <View style={styles.features}>
-          <Text style={styles.featuresTitle}>✨ Funcionalidades:</Text>
-          <FeatureItem icon="scan" text="Escanea tareas con IA" />
-          <FeatureItem icon="people" text="Comparte con compañeros" />
-          <FeatureItem icon="trophy" text="Ranking de colaboradores" />
-          <FeatureItem icon="document-text" text="Exporta a PDF" />
-        </View>
+          <View style={styles.loginForm}>
+            <View style={styles.inputContainer}>
+              <Ionicons name="person" size={20} color="#6b7280" style={styles.inputIcon} />
+              <TextInput
+                style={styles.input}
+                placeholder="Usuario"
+                value={username}
+                onChangeText={setUsername}
+                autoCapitalize="none"
+              />
+            </View>
 
-        <TouchableOpacity style={styles.loginButton} onPress={login}>
-          <Ionicons name="logo-google" size={24} color="#fff" style={{ marginRight: 8 }} />
-          <Text style={styles.loginButtonText}>Continuar con Google</Text>
-        </TouchableOpacity>
-      </View>
+            <View style={styles.inputContainer}>
+              <Ionicons name="lock-closed" size={20} color="#6b7280" style={styles.inputIcon} />
+              <TextInput
+                style={styles.input}
+                placeholder="Contraseña"
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry
+              />
+            </View>
+
+            <TouchableOpacity 
+              style={styles.loginButton} 
+              onPress={handleLogin}
+              disabled={loggingIn}
+            >
+              {loggingIn ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <>
+                  <Ionicons name="log-in" size={24} color="#fff" style={{ marginRight: 8 }} />
+                  <Text style={styles.loginButtonText}>Iniciar Sesión</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.features}>
+            <Text style={styles.featuresTitle}>O accede directamente:</Text>
+            <FeatureButton 
+              icon="scan" 
+              text="Escanear Tareas" 
+              onPress={() => router.push('/(tabs)/scan')}
+            />
+            <FeatureButton 
+              icon="home" 
+              text="Ver Tareas Compartidas" 
+              onPress={() => router.push('/(tabs)/home')}
+            />
+            <FeatureButton 
+              icon="trophy" 
+              text="Ver Ranking" 
+              onPress={() => router.push('/(tabs)/ranking')}
+            />
+            <FeatureButton 
+              icon="person" 
+              text="Mi Perfil" 
+              onPress={() => router.push('/(tabs)/profile')}
+            />
+          </View>
+        </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
-function FeatureItem({ icon, text }: { icon: any; text: string }) {
+function FeatureButton({ icon, text, onPress }: { icon: any; text: string; onPress: () => void }) {
   return (
-    <View style={styles.featureItem}>
-      <Ionicons name={icon} size={28} color="#6366f1" />
+    <TouchableOpacity style={styles.featureButton} onPress={onPress}>
+      <Ionicons name={icon} size={24} color="#6366f1" />
       <Text style={styles.featureText}>{text}</Text>
-    </View>
+      <Ionicons name="chevron-forward" size={20} color="#9ca3af" />
+    </TouchableOpacity>
   );
 }
 
