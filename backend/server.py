@@ -158,6 +158,61 @@ async def login(login_data: LoginRequest, response: Response):
         logger.error(f"Login error: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@api_router.post("/auth/register")
+async def register(register_data: RegisterRequest, response: Response):
+    """Register a new user"""
+    try:
+        # Check if username already exists
+        existing_user = await db.users.find_one({"email": register_data.email})
+        if existing_user:
+            raise HTTPException(status_code=400, detail="El email ya está registrado")
+        
+        # Create new user
+        new_user = User(
+            id=str(uuid.uuid4()),
+            email=register_data.email,
+            name=register_data.name,
+            picture="https://via.placeholder.com/100"
+        )
+        await db.users.insert_one(new_user.dict())
+        
+        # Store username/password (in production, hash the password!)
+        await db.credentials.insert_one({
+            "username": register_data.username,
+            "password": register_data.password,  # En producción: hashear con bcrypt
+            "user_id": new_user.id
+        })
+        
+        # Create session automatically
+        session_token = f"session_{uuid.uuid4()}"
+        expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+        
+        session = Session(
+            session_token=session_token,
+            user_id=new_user.id,
+            expires_at=expires_at
+        )
+        
+        await db.sessions.insert_one(session.dict())
+        
+        return {
+            "user": {
+                "id": new_user.id,
+                "email": new_user.email,
+                "name": new_user.name,
+                "picture": new_user.picture,
+                "sent_tasks_count": 0,
+                "received_tasks_count": 0
+            },
+            "session_token": session_token
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Register error: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 @api_router.get("/auth/me")
 async def get_current_user(request: Request, session_token: Optional[str] = Cookie(None)):
     """Get current authenticated user"""
