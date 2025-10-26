@@ -95,73 +95,61 @@ class ProcessImagesRequest(BaseModel):
 # AUTH ENDPOINTS
 # =======================
 
-@api_router.post("/auth/session")
-async def create_session(request: Request, response: Response, x_session_id: str = Header(..., alias="X-Session-ID")):
-    """Process session_id from Emergent Auth and create backend session"""
+@api_router.post("/auth/login")
+async def login(login_data: LoginRequest, response: Response):
+    """Simple login with username/password"""
     try:
-        # Call Emergent Auth to get user data
-        async with httpx.AsyncClient() as client:
-            auth_response = await client.get(
-                "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
-                headers={"X-Session-ID": x_session_id}
+        # Usuario de prueba: admin/admin123
+        if login_data.username == "admin" and login_data.password == "admin123":
+            # Check if user exists
+            user = await db.users.find_one({"email": "admin@deberes.com"})
+            
+            if not user:
+                # Create default admin user
+                new_user = User(
+                    id=str(uuid.uuid4()),
+                    email="admin@deberes.com",
+                    name="Administrador",
+                    picture="https://via.placeholder.com/100"
+                )
+                await db.users.insert_one(new_user.dict())
+                user_id = new_user.id
+            else:
+                user_id = user["id"]
+            
+            # Create session
+            session_token = f"session_{uuid.uuid4()}"
+            expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+            
+            session = Session(
+                session_token=session_token,
+                user_id=user_id,
+                expires_at=expires_at
             )
             
-            if auth_response.status_code != 200:
-                raise HTTPException(status_code=401, detail="Invalid session ID")
+            await db.sessions.insert_one(session.dict())
             
-            user_data = auth_response.json()
-        
-        # Check if user exists
-        existing_user = await db.users.find_one({"email": user_data["email"]})
-        
-        if not existing_user:
-            # Create new user
-            new_user = User(
-                id=user_data["id"],
-                email=user_data["email"],
-                name=user_data["name"],
-                picture=user_data["picture"]
-            )
-            await db.users.insert_one(new_user.dict())
-            user_id = new_user.id
+            # Get user data
+            user = await db.users.find_one({"id": user_id})
+            
+            return {
+                "user": {
+                    "id": user["id"],
+                    "email": user["email"],
+                    "name": user["name"],
+                    "picture": user["picture"],
+                    "sent_tasks_count": user.get("sent_tasks_count", 0),
+                    "received_tasks_count": user.get("received_tasks_count", 0)
+                },
+                "session_token": session_token
+            }
         else:
-            user_id = existing_user["id"]
-        
-        # Create session in database
-        session_token = user_data["session_token"]
-        expires_at = datetime.now(timezone.utc) + timedelta(days=7)
-        
-        session = Session(
-            session_token=session_token,
-            user_id=user_id,
-            expires_at=expires_at
-        )
-        
-        await db.sessions.insert_one(session.dict())
-        
-        # Set httpOnly cookie
-        response.set_cookie(
-            key="session_token",
-            value=session_token,
-            httponly=True,
-            secure=True,
-            samesite="none",
-            max_age=7 * 24 * 60 * 60,
-            path="/"
-        )
-        
-        return {
-            "user": {
-                "id": user_id,
-                "email": user_data["email"],
-                "name": user_data["name"],
-                "picture": user_data["picture"]
-            },
-            "session_token": session_token
-        }
+            raise HTTPException(status_code=401, detail="Usuario o contraseña incorrectos")
     
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Session creation error: {str(e)}")
+        logger.error(f"Login error: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @api_router.get("/auth/me")
