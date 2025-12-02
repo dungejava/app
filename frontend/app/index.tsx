@@ -208,6 +208,16 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: 'bold',
   },
+  registerButton: {
+    marginTop: 16,
+    padding: 12,
+    alignItems: 'center',
+  },
+  registerButtonText: {
+    color: '#6366f1',
+    fontSize: 16,
+    fontWeight: '600',
+  },
   features: {
     flex: 1,
   },
