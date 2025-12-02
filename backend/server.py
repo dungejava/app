@@ -105,9 +105,44 @@ class ProcessImagesRequest(BaseModel):
 async def login(login_data: LoginRequest, response: Response):
     """Simple login with username/password"""
     try:
-        # Usuario de prueba: admin/admin123
-        if login_data.username == "admin" and login_data.password == "admin123":
-            # Check if user exists
+        # Buscar credenciales en la base de datos
+        credentials = await db.credentials.find_one({"username": login_data.username})
+        
+        if credentials and credentials["password"] == login_data.password:
+            user_id = credentials["user_id"]
+            
+            # Get user data
+            user = await db.users.find_one({"id": user_id})
+            
+            if not user:
+                raise HTTPException(status_code=404, detail="Usuario no encontrado")
+            
+            # Create session
+            session_token = f"session_{uuid.uuid4()}"
+            expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+            
+            session = Session(
+                session_token=session_token,
+                user_id=user_id,
+                expires_at=expires_at
+            )
+            
+            await db.sessions.insert_one(session.dict())
+            
+            return {
+                "user": {
+                    "id": user["id"],
+                    "email": user["email"],
+                    "name": user["name"],
+                    "picture": user["picture"],
+                    "sent_tasks_count": user.get("sent_tasks_count", 0),
+                    "received_tasks_count": user.get("received_tasks_count", 0)
+                },
+                "session_token": session_token
+            }
+        # Usuario de prueba hardcoded: admin/admin123
+        elif login_data.username == "admin" and login_data.password == "admin123":
+            # Check if admin user exists
             user = await db.users.find_one({"email": "admin@deberes.com"})
             
             if not user:
