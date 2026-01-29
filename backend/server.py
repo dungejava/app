@@ -58,6 +58,12 @@ class RegisterRequest(BaseModel):
     name: str
     email: str
 
+class TaskUpdate(BaseModel):
+    title: Optional[str] = None
+    subject: Optional[str] = None
+    description: Optional[str] = None
+    status: Optional[str] = None
+
 class Session(BaseModel):
     session_token: str
     user_id: str
