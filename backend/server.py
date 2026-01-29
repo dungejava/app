@@ -445,6 +445,27 @@ async def check_admin_status(
     
     return {"is_admin": is_admin(user)}
 
+@api_router.get("/admin/tasks")
+async def get_all_tasks_admin(
+    request: Request,
+    session_token: Optional[str] = Cookie(None)
+):
+    """Get all tasks for admin dashboard"""
+    session_token = await get_session_token(request, session_token)
+    user = await get_user_from_token(session_token)
+    
+    if not is_admin(user):
+        raise HTTPException(status_code=403, detail="Acceso denegado")
+    
+    tasks = await db.tasks.find().sort("created_at", -1).to_list(200)
+    
+    # Remove MongoDB _id field
+    for task in tasks:
+        if "_id" in task:
+            del task["_id"]
+    
+    return tasks
+
 @api_router.post("/tasks/process-images")
 async def process_images_with_ai(
     request: Request,
