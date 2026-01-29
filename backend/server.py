@@ -381,6 +381,70 @@ async def delete_task(
     
     return {"message": "Task deleted successfully"}
 
+@api_router.put("/tasks/{task_id}")
+async def edit_task(
+    request: Request,
+    task_id: str,
+    task_update: TaskUpdate,
+    session_token: Optional[str] = Cookie(None)
+):
+    """Edit a task (admin only or task owner)"""
+    session_token = await get_session_token(request, session_token)
+    user = await get_user_from_token(session_token)
+    
+    # Get the task first
+    task = await db.tasks.find_one({"id": task_id})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    # Check if user is admin or task owner
+    if not is_admin(user) and task["sender_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Not authorized to edit this task")
+    
+    # Prepare update data
+    update_data = {}
+    if task_update.title is not None:
+        update_data["title"] = task_update.title
+    if task_update.subject is not None:
+        update_data["subject"] = task_update.subject
+    if task_update.description is not None:
+        update_data["description"] = task_update.description
+    if task_update.status is not None:
+        update_data["status"] = task_update.status
+    
+    # Always update the updated_at timestamp
+    update_data["updated_at"] = datetime.now(timezone.utc)
+    
+    if not update_data:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    
+    # Update the task
+    result = await db.tasks.update_one(
+        {"id": task_id},
+        {"$set": update_data}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    # Get updated task
+    updated_task = await db.tasks.find_one({"id": task_id})
+    if "_id" in updated_task:
+        del updated_task["_id"]
+    
+    return updated_task
+
+@api_router.get("/auth/is-admin")
+async def check_admin_status(
+    request: Request,
+    session_token: Optional[str] = Cookie(None)
+):
+    """Check if current user is admin"""
+    session_token = await get_session_token(request, session_token)
+    user = await get_user_from_token(session_token)
+    
+    return {"is_admin": is_admin(user)}
+
 @api_router.post("/tasks/process-images")
 async def process_images_with_ai(
     request: Request,
