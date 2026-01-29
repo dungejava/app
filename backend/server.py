@@ -349,6 +349,39 @@ def is_admin(user):
     return user["email"] == "admin@deberes.com" or user.get("email") == "georgethepig@deberes.com"
 
 @api_router.delete("/tasks/{task_id}")
+async def delete_task(
+    request: Request,
+    task_id: str,
+    session_token: Optional[str] = Cookie(None)
+):
+    """Delete a task (admin only or task owner)"""
+    session_token = await get_session_token(request, session_token)
+    user = await get_user_from_token(session_token)
+    
+    # Get the task first
+    task = await db.tasks.find_one({"id": task_id})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    # Check if user is admin or task owner
+    if not is_admin(user) and task["sender_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Not authorized to delete this task")
+    
+    # Delete the task
+    result = await db.tasks.delete_one({"id": task_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    # Update user's sent tasks count if they were the sender
+    if task["sender_id"] == user["id"]:
+        await db.users.update_one(
+            {"id": user["id"]},
+            {"$inc": {"sent_tasks_count": -1}}
+        )
+    
+    return {"message": "Task deleted successfully"}
+
+@api_router.post("/tasks/process-images")
 async def process_images_with_ai(
     request: Request,
     data: ProcessImagesRequest,
