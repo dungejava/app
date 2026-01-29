@@ -61,7 +61,10 @@ export default function HomeScreen() {
   };
 
   const renderTask = ({ item }: { item: Task }) => (
-    <View style={styles.taskCard}>
+    <TouchableOpacity 
+      style={styles.taskCard}
+      onPress={() => router.push(`/task-detail?id=${item.id}`)}
+    >
       {item.images && item.images.length > 0 && (
         <Image 
           source={{ uri: `data:image/jpeg;base64,${item.images[0].original_base64}` }}
