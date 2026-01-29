@@ -343,7 +343,12 @@ async def get_user_from_token(session_token: Optional[str]):
     
     return user
 
-@api_router.post("/tasks/process-images")
+def is_admin(user):
+    """Check if user is admin"""
+    # Check if user email is admin OR username from credentials is georgethepig
+    return user["email"] == "admin@deberes.com" or user.get("email") == "georgethepig@deberes.com"
+
+@api_router.delete("/tasks/{task_id}")
 async def process_images_with_ai(
     request: Request,
     data: ProcessImagesRequest,
